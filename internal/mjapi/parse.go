@@ -8,12 +8,22 @@ import (
 // CDNBase is the public, unauthenticated result CDN.
 const CDNBase = "https://cdn.midjourney.com"
 
+// preview returns a truncated body for error messages (debugging API shape).
+func preview(b []byte) string {
+	const max = 200
+	if len(b) <= max {
+		return string(b)
+	}
+	return string(b[:max]) + "…"
+}
+
 // ---- firebase-login authUser bootstrap ----
 
 type authUserEnvelope struct {
 	Status   bool `json:"status"`
 	AuthUser struct {
 		ID             string `json:"id"`
+		UserID         string `json:"user_id"`
 		Email          string `json:"email"`
 		WebsocketToken string `json:"websocketToken"`
 		Abilities      struct {
@@ -35,29 +45,89 @@ type authUserEnvelope struct {
 			} `json:"settings"`
 		} `json:"userFlags"`
 	} `json:"authUser"`
+	// v2 response format (2026-09): userInfo.firebase instead of authUser
+	UserInfo struct {
+		Status   string `json:"status"`
+		Firebase struct {
+			IDpID        string `json:"idpID"` // Firebase UID (not the MJ user id)
+			ID           string `json:"id"`    // MJ user UUID
+			Email        string `json:"email"`
+			EmailVerified bool  `json:"emailVerified"`
+			DisplayName  string `json:"displayName"`
+			PhotoURL     string `json:"photoURL"`
+		} `json:"firebase"`
+		Abilities struct {
+			CanPrivate   bool `json:"can_private"`
+			CanRelax     bool `json:"can_relax"`
+			TotalJobs    int  `json:"total_jobs"`
+			Subscription struct {
+				PlanType string `json:"plan_type"`
+			} `json:"subscription"`
+		} `json:"abilities"`
+		Profile struct {
+			DisplayName string `json:"display_name"`
+		} `json:"profile"`
+	} `json:"userInfo"`
 }
 
 // ParseAuthUser maps a /api/firebase-login response to an Account.
+// Supports both the original authUser envelope and the 2026-09 userInfo
+// format. The user ID is resolved from all known locations.
 func ParseAuthUser(raw []byte) (Account, error) {
 	var e authUserEnvelope
 	if err := json.Unmarshal(raw, &e); err != nil {
-		return Account{}, fmt.Errorf("parse authUser: %w", err)
+		return Account{}, fmt.Errorf("parse authUser: %w (body preview: %s)", err, preview(raw))
 	}
-	au := e.AuthUser
-	if au.ID == "" {
-		return Account{}, fmt.Errorf("parse authUser: missing user id (status=%v)", e.Status)
+
+	// resolve user ID from all possible locations
+	uid := e.AuthUser.ID
+	if uid == "" {
+		uid = e.AuthUser.UserID
 	}
+	if uid == "" {
+		uid = e.AuthUser.Profile.UserID
+	}
+	if uid == "" {
+		uid = e.UserInfo.Firebase.ID
+	}
+	if uid == "" {
+		return Account{}, fmt.Errorf("parse authUser: missing user id (status=%v, body preview: %s)", e.Status, preview(raw))
+	}
+
+	// resolve email, display name, plan from either format
+	email := e.AuthUser.Email
+	if email == "" {
+		email = e.UserInfo.Firebase.Email
+	}
+	displayName := e.AuthUser.Profile.DisplayName
+	if displayName == "" {
+		displayName = e.UserInfo.Firebase.DisplayName
+	}
+	if displayName == "" {
+		displayName = e.UserInfo.Profile.DisplayName
+	}
+	planType := e.AuthUser.Abilities.Subscription.PlanType
+	if planType == "" {
+		planType = e.UserInfo.Abilities.Subscription.PlanType
+	}
+	canRelax := e.AuthUser.Abilities.CanRelax || e.UserInfo.Abilities.CanRelax
+	canPrivate := e.AuthUser.Abilities.CanPrivate || e.UserInfo.Abilities.CanPrivate
+	totalJobs := e.AuthUser.Abilities.TotalJobs
+	if totalJobs == 0 {
+		totalJobs = e.UserInfo.Abilities.TotalJobs
+	}
+
 	return Account{
-		UserID:       au.ID,
-		Email:        au.Email,
-		DisplayName:  au.Profile.DisplayName,
-		PlanType:     au.Abilities.Subscription.PlanType,
-		CanRelax:     au.Abilities.CanRelax,
-		CanPrivate:   au.Abilities.CanPrivate,
-		TotalJobs:    au.Abilities.TotalJobs,
-		DefaultSpeed: au.UserFlags.Settings.Speed,
-		Visibility:   au.UserFlags.Settings.Visibility,
-		WSToken:      au.WebsocketToken,
+		UserID:       uid,
+		Email:        email,
+		DisplayName:  displayName,
+		PlanType:     planType,
+		CanRelax:     canRelax,
+		CanPrivate:   canPrivate,
+		TotalJobs:    totalJobs,
+		DefaultSpeed: e.AuthUser.UserFlags.Settings.Speed,
+		Visibility:   e.AuthUser.UserFlags.Settings.Visibility,
+		WSToken:      e.AuthUser.WebsocketToken,
 	}, nil
 }
 
