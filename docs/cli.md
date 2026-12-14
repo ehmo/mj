@@ -49,7 +49,7 @@ mj video   JOB_ID --index N [--motion high|low] [--wait] [--download DIR]
 
 ```text
 --ar W:H              aspect ratio, e.g. 3:2
---version V           model: 7, 8, 8.1, niji 6, niji 7
+--version V           model: 7, 8, 8.1, 8.2, 9, 9.0, niji 6, niji 7
 --mode M              fast | relax | turbo   (relax and turbo need an eligible plan)
 --stealth             private generation (Pro/Mega)
 --stylize N           0..1000

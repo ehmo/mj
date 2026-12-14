@@ -15,6 +15,9 @@ func TestParamsString(t *testing.T) {
 		{"empty", Params{}, ""},
 		{"ar+version", Params{AR: "3:2", Version: "7"}, "--ar 3:2 --v 7"},
 		{"v8.1", Params{Version: "8.1"}, "--v 8.1"},
+		{"v8.2", Params{Version: "8.2"}, "--v 8.2"},
+		{"v9", Params{Version: "9"}, "--v 9"},
+		{"v9.0", Params{Version: "9.0"}, "--v 9.0"},
 		{"niji", Params{Version: "niji 6"}, "--niji 6"},
 		{"niji nospace", Params{Version: "niji7"}, "--niji 7"},
 		{"numerics", Params{Stylize: iptr(500), Chaos: iptr(12), Weird: iptr(250), Quality: fptr(2), Seed: i64ptr(42), Stop: iptr(80)},
@@ -81,6 +84,11 @@ func TestParamsValidate(t *testing.T) {
 		Seed: i64ptr(4294967295), Stop: iptr(10), Sw: iptr(1000), Sv: iptr(1), Cw: iptr(0)}
 	if _, err := good.Validate(); err != nil {
 		t.Errorf("unexpected error: %v", err)
+	}
+	for _, v := range []string{"8.2", "9", "9.0"} {
+		if _, err := (Params{Version: v}).Validate(); err != nil {
+			t.Errorf("version %q rejected: %v", v, err)
+		}
 	}
 }
 

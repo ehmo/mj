@@ -191,7 +191,7 @@ Run `mj help <command>` for focused help on any of them. Full reference:
 Generation flags map straight to Midjourney parameters:
 
 ```text
---ar W:H   --version 7|8|8.1|niji 6|niji 7   --mode fast|relax|turbo   --stealth
+--ar W:H   --version 7|8|8.1|8.2|9|9.0|niji 6|niji 7   --mode fast|relax|turbo   --stealth
 --stylize 0..1000   --chaos 0..100   --weird 0..3000   --quality 0.25|0.5|1|2|4
 --seed N   --no a,b   --tile   --stop 10..100   --style-raw   --raw "..."
 --sref U --sw N --sv N    --oref U --ow N    --cref U --cw N    --profile ID

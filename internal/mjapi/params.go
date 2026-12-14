@@ -25,7 +25,7 @@ func AspectRatio(w, h int) string {
 // numeric fields are pointers so "unset" is distinct from a zero value.
 type Params struct {
 	AR       string   // "W:H"
-	Version  string   // "7", "8", "8.1", "niji 6", "niji 7"
+	Version  string   // "7", "8", "8.1", "8.2", "9", "9.0", "niji 6", "niji 7"
 	Stylize  *int     // 0..1000
 	Chaos    *int     // 0..100
 	Weird    *int     // 0..3000
@@ -49,7 +49,7 @@ type Params struct {
 var (
 	arRE      = regexp.MustCompile(`^\d+:\d+$`)
 	nijiRE    = regexp.MustCompile(`^niji\s*([67])$`)
-	validVer  = map[string]bool{"7": true, "8": true, "8.1": true}
+	validVer  = map[string]bool{"7": true, "8": true, "8.1": true, "8.2": true, "9": true, "9.0": true}
 	validQual = map[float64]bool{0.25: true, 0.5: true, 1: true, 2: true, 4: true}
 )
 
@@ -64,7 +64,7 @@ func (p Params) Validate() ([]ParamWarning, error) {
 		return nil, fmt.Errorf("ar %q must be W:H integers", p.AR)
 	}
 	if p.Version != "" && !validVer[p.Version] && !nijiRE.MatchString(p.Version) {
-		return nil, fmt.Errorf("version %q must be one of 7, 8, 8.1, niji 6, niji 7", p.Version)
+		return nil, fmt.Errorf("version %q must be one of 7, 8, 8.1, 8.2, 9, 9.0, niji 6, niji 7", p.Version)
 	}
 	if err := rangeInt("stylize", p.Stylize, 0, 1000); err != nil {
 		return nil, err
