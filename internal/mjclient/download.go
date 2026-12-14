@@ -1,10 +1,17 @@
 package mjclient
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
+	"image/draw"
+	_ "image/jpeg" // decode JPEG cells if returned
+	"image/png"
+	"net/http"
 	"os"
 	"path"
 	"path/filepath"
@@ -13,6 +20,21 @@ import (
 
 	"github.com/ehmo/mj/internal/mjapi"
 )
+
+type cdnStatusError struct {
+	status int
+	msg    string
+}
+
+func (e *cdnStatusError) Error() string { return e.msg }
+
+func isCDNChallengeStatus(err error) (int, bool) {
+	var se *cdnStatusError
+	if errors.As(err, &se) && (se.status == http.StatusForbidden || se.status == http.StatusTooManyRequests) {
+		return se.status, true
+	}
+	return 0, false
+}
 
 // AssetSel selects which CDN assets to download.
 type AssetSel string
@@ -88,21 +110,76 @@ func (c *Client) browserGet(ctx context.Context, url string) ([]byte, int, error
 		if reason == "" {
 			reason = fmt.Sprintf("status %d", out.Status)
 		}
-		return nil, out.Status, fmt.Errorf("cdn fetch %s: %s", url, reason)
+		return nil, out.Status, &cdnStatusError{
+			status: out.Status,
+			msg:    fmt.Sprintf("cdn fetch %s: %s", stripQuery(url), reason),
+		}
 	}
 	b, err := base64.StdEncoding.DecodeString(out.B64)
 	return b, out.Status, err
 }
 
+// SignedCDNURLs requests time-limited signed CDN URLs for a job's cell indices
+// via POST /api/signed-cdn-urls (matching Midjourney web's 403/429 recovery).
+func (c *Client) SignedCDNURLs(ctx context.Context, id mjapi.JobID, indices []int) (map[int]string, error) {
+	if len(indices) == 0 {
+		return nil, fmt.Errorf("signed-cdn-urls: no indices")
+	}
+	body, _ := json.Marshal(map[string]any{
+		"jobs":             []map[string]any{{"id": string(id), "indices": indices}},
+		"_frontend_source": "saveWithPrompt_challenge_recovery",
+	})
+	b, err := c.call(ctx, http.MethodPost, "/api/signed-cdn-urls", body)
+	if err != nil {
+		return nil, err
+	}
+	var resp map[string]struct {
+		URLs []struct {
+			Index int    `json:"index"`
+			URL   string `json:"url"`
+		} `json:"urls"`
+	}
+	if err := json.Unmarshal(b, &resp); err != nil {
+		return nil, fmt.Errorf("parse signed-cdn-urls: %w", err)
+	}
+	entry, ok := resp[string(id)]
+	if !ok {
+		return nil, fmt.Errorf("signed-cdn-urls: missing job %s in response", id)
+	}
+	out := make(map[int]string, len(entry.URLs))
+	for _, u := range entry.URLs {
+		if u.URL != "" {
+			out[u.Index] = u.URL
+		}
+	}
+	for _, idx := range indices {
+		if out[idx] == "" {
+			return nil, fmt.Errorf("signed-cdn-urls: missing url for job %s index %d", id, idx)
+		}
+	}
+	return out, nil
+}
+
 // CDNHead reports whether a job's first asset is available on the CDN yet
-// (propagation check), fetched through the browser.
+// (propagation check), fetched through the browser with signed-URL fallback.
 func (c *Client) CDNHead(ctx context.Context, j mjapi.Job) bool {
 	assets := mjapi.Assets(j)
 	if len(assets) == 0 {
 		return false
 	}
 	_, status, err := c.browserGet(ctx, assets[0].URL)
-	return err == nil && status == 200
+	if err == nil && status == http.StatusOK {
+		return true
+	}
+	if status == http.StatusForbidden || status == http.StatusTooManyRequests {
+		signed, serr := c.SignedCDNURLs(ctx, j.ID, []int{0})
+		if serr != nil || signed[0] == "" {
+			return false
+		}
+		_, status, err = c.browserGet(ctx, signed[0])
+		return err == nil && status == http.StatusOK
+	}
+	return false
 }
 
 // Download fetches selected full-res PNG CDN assets (back-compat wrapper).
@@ -113,7 +190,7 @@ func (c *Client) Download(ctx context.Context, j mjapi.Job, destDir string, whic
 // DownloadOpts fetches selected CDN assets for a completed job through the
 // browser in the requested format/size and writes them to destDir. Returns the
 // written file paths. Missing assets are retried briefly to absorb CDN
-// propagation lag.
+// propagation lag; 403/429 CDN challenges fall back to /api/signed-cdn-urls.
 func (c *Client) DownloadOpts(ctx context.Context, j mjapi.Job, destDir string, which AssetSel, opts mjapi.AssetOpts) ([]string, error) {
 	if which == "" {
 		which = SelAll
@@ -139,20 +216,93 @@ func (c *Client) DownloadOpts(ctx context.Context, j mjapi.Job, destDir string, 
 	if len(want) == 0 {
 		return nil, fmt.Errorf("download: no assets for job %s", j.ID)
 	}
+
+	batch := j.BatchSize
+	if batch <= 0 {
+		batch = 1
+	}
+	var signedURLs map[int]string
+	cellBytes := make(map[int][]byte, batch)
+	ensureSigned := func() (map[int]string, error) {
+		if signedURLs != nil {
+			return signedURLs, nil
+		}
+		indices := make([]int, batch)
+		for i := range indices {
+			indices[i] = i
+		}
+		urls, err := c.SignedCDNURLs(ctx, j.ID, indices)
+		if err != nil {
+			return nil, err
+		}
+		signedURLs = urls
+		return signedURLs, nil
+	}
+	fetchSignedCell := func(idx int) ([]byte, error) {
+		if b, ok := cellBytes[idx]; ok {
+			return b, nil
+		}
+		urls, err := ensureSigned()
+		if err != nil {
+			return nil, err
+		}
+		b, err := c.fetchWithRetry(ctx, urls[idx])
+		if err != nil {
+			return nil, err
+		}
+		cellBytes[idx] = b
+		return b, nil
+	}
+
 	var paths []string
 	for _, a := range want {
 		dest := filepath.Join(destDir, assetFilename(j.ID, a))
 		// Videos can be large; stream them to disk in bounded-memory chunks.
 		// Images stay on the simple whole-body path.
 		if a.Kind == mjapi.AssetVideo {
-			if err := c.streamURLToFile(ctx, a.URL, dest, streamChunkSize); err != nil {
+			err := c.streamURLToFile(ctx, a.URL, dest, streamChunkSize)
+			if status, ok := isCDNChallengeStatus(err); ok {
+				urls, serr := ensureSigned()
+				if serr != nil {
+					return paths, fmt.Errorf("%w (signed fallback: %v)", err, serr)
+				}
+				fmt.Fprintf(os.Stderr, "mj: notice: unsigned CDN returned %d; downloading via signed URL (%s)\n", status, filepath.Base(dest))
+				err = c.streamURLToFile(ctx, urls[a.Index], dest, streamChunkSize)
+			}
+			if err != nil {
 				return paths, err
 			}
 			paths = append(paths, dest)
 			continue
 		}
-		b, err := c.fetchWithRetry(ctx, a.URL)
-		if err != nil {
+
+		b, status, err := c.fetchWithRetryStatus(ctx, a.URL)
+		if err != nil && (status == http.StatusForbidden || status == http.StatusTooManyRequests) {
+			if a.Kind == mjapi.AssetGrid {
+				cells := make([][]byte, batch)
+				for i := 0; i < batch; i++ {
+					cb, cerr := fetchSignedCell(i)
+					if cerr != nil {
+						return paths, fmt.Errorf("%w (signed grid fallback: %v)", err, cerr)
+					}
+					cells[i] = cb
+				}
+				b, err = composeGridPNG(cells)
+				if err != nil {
+					return paths, err
+				}
+			} else {
+				var serr error
+				b, serr = fetchSignedCell(a.Index)
+				if serr != nil {
+					return paths, fmt.Errorf("%w (signed cell fallback: %v)", err, serr)
+				}
+			}
+			if strings.HasSuffix(dest, ".webp") {
+				dest = strings.TrimSuffix(dest, ".webp") + ".png"
+			}
+			fmt.Fprintf(os.Stderr, "mj: notice: unsigned CDN returned %d; downloaded full-res PNG via signed URL (%s)\n", status, filepath.Base(dest))
+		} else if err != nil {
 			return paths, err
 		}
 		if err := os.WriteFile(dest, b, 0o644); err != nil {
@@ -161,6 +311,43 @@ func (c *Client) DownloadOpts(ctx context.Context, j mjapi.Job, destDir string, 
 		paths = append(paths, dest)
 	}
 	return paths, nil
+}
+
+func composeGridPNG(cells [][]byte) ([]byte, error) {
+	if len(cells) == 0 {
+		return nil, fmt.Errorf("compose grid: no cells")
+	}
+	imgs := make([]image.Image, len(cells))
+	for i, raw := range cells {
+		img, _, err := image.Decode(bytes.NewReader(raw))
+		if err != nil {
+			return nil, fmt.Errorf("compose grid cell %d: %w", i, err)
+		}
+		imgs[i] = img
+	}
+	if len(imgs) == 1 {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, imgs[0]); err != nil {
+			return nil, err
+		}
+		return buf.Bytes(), nil
+	}
+	w, h := imgs[0].Bounds().Dx(), imgs[0].Bounds().Dy()
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("compose grid: invalid cell dimensions %dx%d", w, h)
+	}
+	cols := 2
+	rows := (len(imgs) + cols - 1) / cols
+	dst := image.NewRGBA(image.Rect(0, 0, cols*w, rows*h))
+	for i, img := range imgs {
+		x, y := (i%cols)*w, (i/cols)*h
+		draw.Draw(dst, image.Rect(x, y, x+w, y+h), img, img.Bounds().Min, draw.Src)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, dst); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // streamChunkSize is the per-range byte window for streamed (video) downloads —
@@ -192,7 +379,10 @@ func (c *Client) browserGetRange(ctx context.Context, url string, start, end int
 		if reason == "" {
 			reason = fmt.Sprintf("status %d", out.Status)
 		}
-		return nil, out.Status, 0, fmt.Errorf("cdn range %s: %s", url, reason)
+		return nil, out.Status, 0, &cdnStatusError{
+			status: out.Status,
+			msg:    fmt.Sprintf("cdn range %s: %s", stripQuery(url), reason),
+		}
 	}
 	b, derr := base64.StdEncoding.DecodeString(out.B64)
 	return b, out.Status, out.Total, derr
@@ -314,28 +504,35 @@ func (c *Client) SaveURL(ctx context.Context, url, destPath string) error {
 // (wrong path, private/moderated job) and fails immediately rather than burning
 // the full backoff window.
 func (c *Client) fetchWithRetry(ctx context.Context, url string) ([]byte, error) {
+	b, _, err := c.fetchWithRetryStatus(ctx, url)
+	return b, err
+}
+
+func (c *Client) fetchWithRetryStatus(ctx context.Context, url string) ([]byte, int, error) {
 	const maxAttempts = 5
 	var lastErr error
+	var lastStatus int
 	backoff := time.Second
 	for attempt := 0; attempt < maxAttempts; attempt++ {
 		if attempt > 0 {
 			select {
 			case <-time.After(backoff):
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, 0, ctx.Err()
 			}
 			backoff *= 2
 		}
 		b, status, err := c.browserGet(ctx, url)
 		if err == nil {
-			return b, nil
+			return b, status, nil
 		}
+		lastStatus = status
 		lastErr = err
 		if !retryableStatus(status) {
-			return nil, err
+			return nil, status, err
 		}
 	}
-	return nil, lastErr
+	return nil, lastStatus, lastErr
 }
 
 // retryableStatus reports whether an HTTP status warrants a download retry.
