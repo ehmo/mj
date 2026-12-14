@@ -24,6 +24,19 @@ func (m Mode) Valid() bool {
 	return false
 }
 
+// APIValue returns the wire value expected by /api/submit-jobs `f.mode`.
+// Midjourney's web API expects "relaxed" rather than the CLI's "relax".
+func (m Mode) APIValue() string {
+	switch m {
+	case ModeRelax:
+		return "relaxed"
+	case "":
+		return string(ModeFast)
+	default:
+		return string(m)
+	}
+}
+
 // UpscaleKind selects the upscaler; serialized into the submit `type` field.
 type UpscaleKind string
 
@@ -60,19 +73,20 @@ func (s Status) OK() bool { return s == StatusCompleted }
 // Job is the normalized view of a Midjourney job, populated from submit-jobs,
 // job-status, or the /api/imagine feed.
 type Job struct {
-	ID          JobID  `json:"id"`
-	Status      Status `json:"status,omitempty"`
-	EventType   string `json:"event_type,omitempty"`
-	JobType     string `json:"job_type,omitempty"`
-	FullCommand string `json:"full_command,omitempty"`
-	Prompt      string `json:"prompt,omitempty"`
-	BatchSize   int    `json:"batch_size,omitempty"`
-	Width       int    `json:"width,omitempty"`
-	Height      int    `json:"height,omitempty"`
-	ParentID    string `json:"parent_id,omitempty"`
-	ParentGrid  *int   `json:"parent_grid,omitempty"`
-	IsQueued    bool   `json:"is_queued,omitempty"`
-	Softban     bool   `json:"softban,omitempty"`
+	ID             JobID  `json:"id"`
+	Status         Status `json:"status,omitempty"`
+	EventType      string `json:"event_type,omitempty"`
+	JobType        string `json:"job_type,omitempty"`
+	FullCommand    string `json:"full_command,omitempty"`
+	Prompt         string `json:"prompt,omitempty"`
+	BatchSize      int    `json:"batch_size,omitempty"`
+	Width          int    `json:"width,omitempty"`
+	Height         int    `json:"height,omitempty"`
+	ParentID       string `json:"parent_id,omitempty"`
+	ParentGrid     *int   `json:"parent_grid,omitempty"`
+	IsQueued       bool   `json:"is_queued,omitempty"`
+	Softban        bool   `json:"softban,omitempty"`
+	SoftbanWarning string `json:"softban_warning,omitempty"`
 }
 
 // IsVideo reports whether the job is an image-to-video render.

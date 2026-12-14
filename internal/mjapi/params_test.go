@@ -15,8 +15,12 @@ func TestParamsString(t *testing.T) {
 		{"empty", Params{}, ""},
 		{"ar+version", Params{AR: "3:2", Version: "7"}, "--ar 3:2 --v 7"},
 		{"v8.1", Params{Version: "8.1"}, "--v 8.1"},
+		{"v8.2", Params{Version: "8.2"}, "--v 8.2"},
+		{"v9", Params{Version: "9"}, "--v 9"},
+		{"v9.0", Params{Version: "9.0"}, "--v 9.0"},
 		{"niji", Params{Version: "niji 6"}, "--niji 6"},
 		{"niji nospace", Params{Version: "niji7"}, "--niji 7"},
+		{"niji 8", Params{Version: "niji 8"}, "--niji 8"},
 		{"numerics", Params{Stylize: iptr(500), Chaos: iptr(12), Weird: iptr(250), Quality: fptr(2), Seed: i64ptr(42), Stop: iptr(80)},
 			"--s 500 --chaos 12 --weird 250 --q 2 --seed 42 --stop 80"},
 		{"quality fraction", Params{Quality: fptr(0.25)}, "--q 0.25"},
@@ -82,6 +86,11 @@ func TestParamsValidate(t *testing.T) {
 	if _, err := good.Validate(); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
+	for _, v := range []string{"8.2", "9", "9.0", "niji 8"} {
+		if _, err := (Params{Version: v}).Validate(); err != nil {
+			t.Errorf("version %q rejected: %v", v, err)
+		}
+	}
 }
 
 func TestRawCollisionWarning(t *testing.T) {
@@ -103,6 +112,20 @@ func TestModeValid(t *testing.T) {
 	}
 	if Mode("hyper").Valid() {
 		t.Error("hyper should be invalid")
+	}
+}
+
+func TestModeAPIValue(t *testing.T) {
+	cases := map[Mode]string{
+		"":        "fast",
+		ModeFast:  "fast",
+		ModeRelax: "relaxed",
+		ModeTurbo: "turbo",
+	}
+	for m, want := range cases {
+		if got := m.APIValue(); got != want {
+			t.Errorf("Mode(%q).APIValue() = %q, want %q", m, got, want)
+		}
 	}
 }
 

@@ -70,9 +70,35 @@ func TestParseSubmitFailure(t *testing.T) {
 	if _, err := ParseSubmitResponse([]byte(`{"success":[],"failure":[]}`)); err == nil {
 		t.Error("expected error on empty success")
 	}
-	softban := `{"success":[{"job_id":"x","softban":true}],"failure":[]}`
-	if _, err := ParseSubmitResponse([]byte(softban)); err == nil {
-		t.Error("expected error on softban")
+}
+
+func TestParseSubmitSoftbanWarning(t *testing.T) {
+	cases := []struct {
+		name        string
+		softbanJSON string
+		wantFlag    bool
+		wantWarn    string
+	}{
+		{"false", `false`, false, ""},
+		{"null", `null`, false, ""},
+		{"empty_str", `""`, false, ""},
+		{"true", `true`, true, "softban"},
+		{"string", `"sensitive wording"`, true, "sensitive wording"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"success":[{"job_id":"x1","softban":` + tc.softbanJSON + `}],"failure":[]}`
+			jobs, err := ParseSubmitResponse([]byte(raw))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(jobs) != 1 || jobs[0].ID != "x1" {
+				t.Fatalf("unexpected jobs: %+v", jobs)
+			}
+			if jobs[0].Softban != tc.wantFlag || jobs[0].SoftbanWarning != tc.wantWarn {
+				t.Errorf("softban = (%v, %q), want (%v, %q)", jobs[0].Softban, jobs[0].SoftbanWarning, tc.wantFlag, tc.wantWarn)
+			}
+		})
 	}
 }
 
