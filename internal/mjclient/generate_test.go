@@ -76,8 +76,8 @@ func TestSubmitOneEnvelope(t *testing.T) {
 	if !ok {
 		t.Fatalf("f missing or wrong type: %T", got["f"])
 	}
-	if fMap["mode"] != "relax" || fMap["private"] != false {
-		t.Errorf("f = %v, want mode=relax private=false", fMap)
+	if fMap["mode"] != "relaxed" || fMap["private"] != false {
+		t.Errorf("f = %v, want mode=relaxed private=false", fMap)
 	}
 	meta, ok := got["metadata"].(map[string]any)
 	if !ok {

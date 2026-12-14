@@ -187,7 +187,7 @@ func newImagineFlags() *paramFlags {
 	fs := flag.NewFlagSet("imagine", flag.ExitOnError)
 	pf := &paramFlags{fs: fs, sref: &multiString{}, oref: &multiString{}, cref: &multiString{}, image: &multiString{}}
 	pf.ar = fs.String("ar", "", "aspect ratio W:H")
-	pf.version = fs.String("version", "", "model version: 7,8,8.1,8.2,9,9.0,niji 6,niji 7")
+	pf.version = fs.String("version", "", "model version: 7,8,8.1,8.2,9,9.0,niji 6,niji 7,niji 8")
 	pf.stylize = fs.Int("stylize", 0, "0..1000")
 	pf.chaos = fs.Int("chaos", 0, "0..100")
 	pf.weird = fs.Int("weird", 0, "0..3000")

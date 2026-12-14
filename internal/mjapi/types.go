@@ -24,6 +24,19 @@ func (m Mode) Valid() bool {
 	return false
 }
 
+// APIValue returns the wire value expected by /api/submit-jobs `f.mode`.
+// Midjourney's web API expects "relaxed" rather than the CLI's "relax".
+func (m Mode) APIValue() string {
+	switch m {
+	case ModeRelax:
+		return "relaxed"
+	case "":
+		return string(ModeFast)
+	default:
+		return string(m)
+	}
+}
+
 // UpscaleKind selects the upscaler; serialized into the submit `type` field.
 type UpscaleKind string
 

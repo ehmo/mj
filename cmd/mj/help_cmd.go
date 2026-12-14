@@ -15,7 +15,7 @@ var commandHelp = map[string]string{
 
 Flags:
   --ar W:H              aspect ratio (e.g. 3:2)
-  --version V           model: 7, 8, 8.1, 8.2, 9, 9.0, niji 6, niji 7
+  --version V           model: 7, 8, 8.1, 8.2, 9, 9.0, niji 6, niji 7, niji 8
   --mode M             fast|relax|turbo (relax/turbo are plan-gated)
   --stealth            private generation (Pro/Mega)
   --stylize N          0..1000      --chaos N   0..100      --weird N  0..3000

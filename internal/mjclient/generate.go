@@ -141,7 +141,7 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 		mode = mjapi.ModeFast
 	}
 	env := map[string]any{
-		"f":         map[string]any{"mode": string(mode), "private": private},
+		"f":         map[string]any{"mode": mode.APIValue(), "private": private},
 		"channelId": "singleplayer_" + acct.UserID,
 		"projectId": nil,
 		// Midjourney's web API (2026-12) rejects submit-jobs with "Invalid job request"
