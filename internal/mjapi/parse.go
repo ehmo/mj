@@ -1,8 +1,10 @@
 package mjapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // CDNBase is the public, unauthenticated result CDN.
@@ -69,12 +71,12 @@ type submitEnvelope struct {
 }
 
 type submitJob struct {
-	JobID     string `json:"job_id"`
-	Prompt    string `json:"prompt"`
-	IsQueued  bool   `json:"is_queued"`
-	Softban   bool   `json:"softban"`
-	EventType string `json:"event_type"`
-	JobType   string `json:"job_type"`
+	JobID     string          `json:"job_id"`
+	Prompt    string          `json:"prompt"`
+	IsQueued  bool            `json:"is_queued"`
+	Softban   json.RawMessage `json:"softban"`
+	EventType string          `json:"event_type"`
+	JobType   string          `json:"job_type"`
 	Meta      struct {
 		Height     int    `json:"height"`
 		Width      int    `json:"width"`
@@ -84,8 +86,25 @@ type submitJob struct {
 	} `json:"meta"`
 }
 
+func parseSoftban(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("false")) {
+		return ""
+	}
+	if bytes.Equal(trimmed, []byte("true")) {
+		return "softban"
+	}
+	var s string
+	if err := json.Unmarshal(trimmed, &s); err == nil {
+		return strings.TrimSpace(s)
+	}
+	return "softban"
+}
+
 // ParseSubmitResponse maps a /api/submit-jobs response to jobs. It returns an
-// error if the server reported any failure, or if a job is softbanned.
+// error if the server reported any failure or no accepted jobs. Softban flags or
+// warning strings on success[] items are preserved as non-fatal warnings
+// (matching Midjourney's web client, which still queues and polls those jobs).
 func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	var e submitEnvelope
 	if err := json.Unmarshal(raw, &e); err != nil {
@@ -99,20 +118,20 @@ func ParseSubmitResponse(raw []byte) ([]Job, error) {
 	}
 	jobs := make([]Job, 0, len(e.Success))
 	for _, s := range e.Success {
-		if s.Softban {
-			return nil, fmt.Errorf("submit-jobs softban for job %s (prompt rejected)", s.JobID)
-		}
+		warn := parseSoftban(s.Softban)
 		jobs = append(jobs, Job{
-			ID:         JobID(s.JobID),
-			Prompt:     s.Prompt,
-			EventType:  s.EventType,
-			JobType:    s.JobType,
-			BatchSize:  s.Meta.BatchSize,
-			Width:      s.Meta.Width,
-			Height:     s.Meta.Height,
-			ParentID:   s.Meta.ParentID,
-			ParentGrid: s.Meta.ParentGrid,
-			IsQueued:   s.IsQueued,
+			ID:             JobID(s.JobID),
+			Prompt:         s.Prompt,
+			EventType:      s.EventType,
+			JobType:        s.JobType,
+			BatchSize:      s.Meta.BatchSize,
+			Width:          s.Meta.Width,
+			Height:         s.Meta.Height,
+			ParentID:       s.Meta.ParentID,
+			ParentGrid:     s.Meta.ParentGrid,
+			IsQueued:       s.IsQueued,
+			Softban:        warn != "",
+			SoftbanWarning: warn,
 		})
 	}
 	return jobs, nil

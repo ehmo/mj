@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/ehmo/mj/internal/mjapi"
@@ -168,6 +169,9 @@ func (c *Client) submitOne(ctx context.Context, mode mjapi.Mode, private bool, v
 	jobs, err := mjapi.ParseSubmitResponse(b)
 	if err != nil {
 		return mjapi.Job{}, err
+	}
+	if jobs[0].SoftbanWarning != "" {
+		fmt.Fprintf(os.Stderr, "mj: warning: softban notice for job %s (%s); job accepted\n", jobs[0].ID, jobs[0].SoftbanWarning)
 	}
 	return jobs[0], nil
 }
